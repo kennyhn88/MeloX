@@ -204,7 +204,7 @@ final class LxPlaybackCatalog {
             guard !song.isEmpty else { return nil }
             info["songmid"] = song
             info["songId"] = exactId(song)
-            info["albumId"] = rows(row, "albums").first.map { str($0, "id") } ?? ""
+            info["albumId"] = Self.rows(row, "albums").first.map { str($0, "id") } ?? ""
         default:
             break
         }
@@ -363,7 +363,8 @@ final class LxPlaybackCatalog {
 
     // MARK: - JSON helpers
 
-    static func str(_ dict: [String: Any], _ key: String) -> String {
+    // Pure helpers, called from task-group (nonisolated) contexts too.
+    nonisolated static func str(_ dict: [String: Any], _ key: String) -> String {
         switch dict[key] {
         case let value as String: return value
         case let value as NSNumber: return value.stringValue
@@ -371,15 +372,15 @@ final class LxPlaybackCatalog {
         }
     }
 
-    static func obj(_ dict: [String: Any], _ key: String) -> [String: Any] {
+    nonisolated static func obj(_ dict: [String: Any], _ key: String) -> [String: Any] {
         dict[key] as? [String: Any] ?? [:]
     }
 
-    static func rows(_ dict: [String: Any], _ key: String) -> [[String: Any]] {
+    nonisolated static func rows(_ dict: [String: Any], _ key: String) -> [[String: Any]] {
         dict[key] as? [[String: Any]] ?? []
     }
 
-    static func secondsAsMillis(_ dict: [String: Any], _ key: String) -> Int {
+    nonisolated static func secondsAsMillis(_ dict: [String: Any], _ key: String) -> Int {
         (Int(str(dict, key)) ?? 0) * 1_000
     }
 }
