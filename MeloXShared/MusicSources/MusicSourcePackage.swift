@@ -27,6 +27,17 @@ struct MusicSourceManifest: Decodable, Identifiable {
     let capabilities: [String]
     let permissions: Permissions
     let config: [Field]?
+    let compatibility: String?
+    let compatibilityPlatforms: [String]?
+
+    /// A source that can answer catalog searches (Apple Music, QQ Music, …).
+    var canSearch: Bool { capabilities.contains("catalog.search") }
+    /// A source that can resolve a track to a playable URL (QQ Music, LX resolvers, …).
+    var canPlay: Bool { capabilities.contains("playback.resolve") }
+    /// A catalog-only source: browsable/searchable, but audio comes from an LX resolver.
+    var isCatalogOnly: Bool { canSearch && !canPlay }
+    /// An LX resolver plugin: only resolves audio for tracks found elsewhere.
+    var isLxResolver: Bool { compatibility == "lx" }
 
     func allows(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
@@ -54,7 +65,7 @@ struct MusicSourcePackage: Identifiable {
         let archive = try Archive(data: data, accessMode: .read)
         manifest = try JSONDecoder().decode(MusicSourceManifest.self, from: Self.read("manifest.json", in: archive))
         guard [1, 2].contains(manifest.apiVersion), manifest.entry == "index.js", !manifest.id.isEmpty,
-              manifest.capabilities.contains("catalog.search"), manifest.capabilities.contains("playback.resolve"),
+              manifest.canSearch || manifest.canPlay,
               let script = String(data: try Self.read(manifest.entry, in: archive), encoding: .utf8) else {
             throw MusicSourceError("UNSUPPORTED")
         }

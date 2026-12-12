@@ -4,7 +4,8 @@ import SwiftUI
 @Observable
 final class SearchTabState {
     var query = ""
-    var sourceID = ""
+    /// The default search source (Apple Music on first launch, "" = NetEase).
+    var sourceID = MusicSourceLibrary.defaultSourceID
     var scope: SearchKind = .songs
     var suggestions: [String] = []
     var isPresented = false

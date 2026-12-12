@@ -2205,6 +2205,7 @@
 "ui.local_music.empty" = "Scan a folder to play music in place, or import audio files for an offline copy.";
 "ui.local_music.remove" = "Remove from Local Music";
 "ui.sources.title" = "Music Sources";
+"ui.sources.default" = "Default Search Source";
 "ui.sources.settings.subtitle" = "Import and configure sources and manage their accounts";
 "ui.sources.settings.keywords" = "music source|plugin|sign in|QR|QQ Music|meisource";
 "ui.sources.login.account" = "Source Account";

@@ -19,16 +19,21 @@ struct MusicSourceOperation {
         try await runtime.start()
     }
 
-    func run(_ method: String, parameters: [String: Any]) async throws -> [String: Any] {
+    /// Runs one plugin method. When `sessionScript` is given, the call runs
+    /// in a persistent worker (see `MusicSourceRuntime.startWorker`) instead
+    /// of the one-shot worker: required for LX compatibility scripts, whose
+    /// handler suspends on host fetches between turns.
+    func run(_ method: String, parameters: [String: Any], sessionScript: String? = nil) async throws -> [String: Any] {
         let storage = package.manifest.permissions.storage == true ? try MusicSourceConfiguration.session(for: package).storage : [:]
-        let reply = try await execute(method, parameters: parameters, storage: storage, readOnly: true)
+        let reply = try await execute(method, parameters: parameters, storage: storage, readOnly: true, sessionScript: sessionScript)
         return reply["result"] as? [String: Any] ?? reply
     }
 
     typealias EffectHandler = @MainActor (_ type: String, _ parameters: [String: Any]) async throws -> [String: Any]
 
     func execute(_ method: String, parameters: [String: Any], storage: [String: String],
-                 readOnly: Bool, validate: () throws -> Void = {}, effect: EffectHandler? = nil) async throws -> [String: Any] {
+                 readOnly: Bool, validate: () throws -> Void = {}, effect: EffectHandler? = nil,
+                 sessionScript: String? = nil) async throws -> [String: Any] {
         let settings = try MusicSourceConfiguration.read(package)
         var context: [String: Any] = ["apiVersion": package.manifest.apiVersion, "config": settings,
                                       "storage": storage, "readOnlyStorage": readOnly]
@@ -38,6 +43,11 @@ struct MusicSourceOperation {
         configuration.timeoutIntervalForRequest = 15
         let session = URLSession(configuration: configuration, delegate: MusicSourceRedirectPolicy(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
+        if let sessionScript {
+            try await runtime.startWorker(script: sessionScript)
+            // Termination is cleanup only; the worker is gone with the web view anyway.
+            defer { Task { await runtime.stopWorker() } }
+        }
         var function = method
         var arguments: [Any] = [parameters]
         for _ in 0..<16 {
@@ -48,11 +58,31 @@ struct MusicSourceOperation {
                 throw MusicSourceError("PLUGIN")
             }
             context["secureRandomBase64"] = Data(random).base64EncodedString()
-            let result = try await runtime.evaluate(script: package.script, method: function, arguments: arguments + [context])
+            let result: [String: Any]
+            if sessionScript != nil {
+                result = try await runtime.callWorker(method: function, arguments: arguments + [context])
+            } else {
+                result = try await runtime.evaluate(script: package.script, method: function, arguments: arguments + [context])
+            }
             try validate()
             if let error = result["error"] as? String { throw MusicSourceError(error) }
             if let request = result["request"] as? [String: Any] {
-                let response = try await fetch(request, manifest: package.manifest, session: session)
+                let response: [String: Any]
+                if sessionScript != nil {
+                    // LX scripts chain several providers and expect a failed
+                    // fetch to reach the script callback as an error (Android
+                    // `deferredRequest`), so the chain can fall through to
+                    // the next provider instead of aborting the resolve.
+                    do {
+                        response = try await fetch(request, manifest: package.manifest, session: session)
+                    } catch let error as MusicSourceError {
+                        response = ["status": 0, "body": "", "error": error.code]
+                    } catch {
+                        response = ["status": 0, "body": "", "error": "NETWORK"]
+                    }
+                } else {
+                    response = try await fetch(request, manifest: package.manifest, session: session)
+                }
                 arguments = [method, response, result["state"] ?? NSNull()]
                 function = "onResponse"
             } else {

@@ -34,6 +34,17 @@ struct MusicSourceSettingsView: View {
                 }
                 Button("ui.sources.import", systemImage: "square.and.arrow.down") { importing = true }
             }
+            Section("ui.sources.default") {
+                Picker("ui.sources.default", selection: Binding(
+                    get: { MusicSourceLibrary.defaultSourceID },
+                    set: { MusicSourceLibrary.defaultSourceID = $0 }
+                )) {
+                    Text("ui.common.netease_cloud_music").tag("")
+                    ForEach(library.enabled.filter { $0.manifest.canSearch }) { package in
+                        Text(package.manifest.name).tag(package.id)
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("ui.sources.title")

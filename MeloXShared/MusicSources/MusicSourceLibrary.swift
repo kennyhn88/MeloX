@@ -5,6 +5,31 @@ import Observation
 @Observable
 final class MusicSourceLibrary {
     static let shared = MusicSourceLibrary()
+
+    /// UserDefaults key for the default search source ("" = NetEase).
+    static let defaultSourceIDKey = "defaultMusicSourceID"
+    /// Apple Music's plugin id — the first-launch default (matches Android,
+    /// where Apple Music is the default browse/search source).
+    static let appleMusicSourceID = "org.meilox.source.applemusic"
+
+    /// The default search source. On first launch (nothing stored) this is
+    /// Apple Music when it is installed and enabled; the user can change it
+    /// in Settings. A stored id is honoured only while its plugin is still
+    /// installed, enabled and searchable (LX resolvers cannot be searched).
+    static var defaultSourceID: String {
+        get {
+            if let stored = UserDefaults.standard.string(forKey: defaultSourceIDKey) {
+                if stored.isEmpty { return "" }
+                if shared.enabled.contains(where: { $0.id == stored && $0.manifest.canSearch }) {
+                    return stored
+                }
+                return ""
+            }
+            return shared.enabled.contains(where: { $0.id == appleMusicSourceID }) ? appleMusicSourceID : ""
+        }
+        set { UserDefaults.standard.set(newValue, forKey: defaultSourceIDKey) }
+    }
+
     private(set) var packages: [MusicSourcePackage] = []
     private(set) var disabled = Set(UserDefaults.standard.stringArray(forKey: "disabledMusicSources") ?? [])
     private let directory = URL.applicationSupportDirectory.appending(path: "MusicSources")
@@ -80,16 +105,33 @@ final class MusicSourceLibrary {
 
     func resolve(_ ref: MusicSourceTrackID) async throws -> PlaybackSource {
         let package = try package(id: ref.packageID)
-        let operation = try await MusicSourceOperation(package: package)
-        let response = try await operation.run("playback.resolve", parameters: [
-            "trackId": ref.trackID, "quality": "standard"
-        ])
-        guard let uri = response["uri"] as? String else { throw MusicSourceError("UNAVAILABLE") }
-        let url: URL
-        if uri.hasPrefix("asset://") { url = try package.asset(uri) }
-        else if let remote = URL(string: uri), package.manifest.allows(remote) { url = remote }
-        else { throw MusicSourceError("PERMISSION_DENIED") }
-        return PlaybackSource(url: url, bitrate: nil, format: url.pathExtension, headers: response["headers"] as? [String: String] ?? [:])
+        // 1. The source's own playback.resolve, when it has one (QQ Music,
+        // iTunes Previews, …). A failure falls through to the LX adapter
+        // instead of surfacing immediately, mirroring Android's resolver.
+        if package.manifest.canPlay {
+            do {
+                let operation = try await MusicSourceOperation(package: package)
+                let response = try await operation.run("playback.resolve", parameters: [
+                    "trackId": ref.trackID, "quality": "standard"
+                ])
+                if let uri = response["uri"] as? String {
+                    let url: URL
+                    if uri.hasPrefix("asset://") { url = try package.asset(uri) }
+                    else if let remote = URL(string: uri), package.manifest.allows(remote) { url = remote }
+                    else { throw MusicSourceError("PERMISSION_DENIED") }
+                    return PlaybackSource(url: url, bitrate: nil, format: url.pathExtension, headers: response["headers"] as? [String: String] ?? [:])
+                }
+            } catch {
+                // Fall through to the LX adapter below — except for
+                // cancellation, which must propagate.
+                if error is CancellationError { throw error }
+            }
+        }
+        // 2. LX fallback: catalog-only sources (Apple Music) have no
+        // playback.resolve of their own. Match the track on another platform
+        // and resolve the audio through an installed LX plugin.
+        let track = try await LxPlaybackResolver.shared.hydrateTrack(ref, in: self)
+        return try await LxPlaybackResolver.shared.resolve(track, quality: "standard", in: self)
     }
 
     private func package(id: String) throws -> MusicSourcePackage {
